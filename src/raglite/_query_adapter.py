@@ -2,11 +2,14 @@
 
 # ruff: noqa: N806
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from functools import partial
 
 import numpy as np
 from scipy.optimize import lsq_linear
 from sqlalchemy import text
+from sqlalchemy.orm import selectinload
 from sqlalchemy.orm.attributes import flag_modified
 from sqlmodel import Session, col, select
 from tqdm.auto import tqdm
@@ -38,11 +41,49 @@ def _optimize_query_target(
     return q_star
 
 
+def _compute_query_target(
+    eval_: Eval, *, optimize_top_k: int, optimize_gap: float, config: RAGLiteConfig
+) -> tuple[FloatVector, FloatVector] | None:
+    """Compute an eval's query embedding q and optimal target vector t, or None to skip the eval."""
+    # Embed the question.
+    q = embed_strings([eval_.question], config=config)[0]
+    # Retrieve chunks that would be used to answer the question.
+    chunk_ids, _ = vector_search(q, num_results=optimize_top_k, config=config)
+    # Open a session per call because SQLAlchemy sessions are not thread-safe.
+    with Session(create_database_engine(config)) as session:
+        retrieved_chunks = session.exec(
+            select(Chunk)
+            .where(col(Chunk.id).in_(chunk_ids))
+            .options(selectinload(Chunk.embeddings))  # type: ignore[arg-type]
+        ).all()
+        retrieved_chunks = sorted(retrieved_chunks, key=lambda chunk: chunk_ids.index(chunk.id))
+        # Skip this eval if it doesn't contain both relevant and irrelevant chunks.
+        is_relevant = np.array([chunk.id in eval_.chunk_ids for chunk in retrieved_chunks])
+        if not np.any(is_relevant) or not np.any(~is_relevant):
+            return None
+        # Extract the positive and negative chunk embeddings.
+        P = np.vstack(
+            [
+                chunk.embedding_matrix[[np.argmax(chunk.embedding_matrix @ q)]]
+                for chunk in np.array(retrieved_chunks)[is_relevant]
+            ]
+        )
+        N = np.vstack(
+            [
+                chunk.embedding_matrix[[np.argmax(chunk.embedding_matrix @ q)]]
+                for chunk in np.array(retrieved_chunks)[~is_relevant]
+            ]
+        )
+    # Compute the optimal target vector t for this query embedding q.
+    return q, _optimize_query_target(q, P, N, α=optimize_gap)
+
+
 def update_query_adapter(
     *,
     max_evals: int = 4096,
     optimize_top_k: int = 40,
     optimize_gap: float = 0.05,
+    max_workers: int | None = None,
     config: RAGLiteConfig | None = None,
 ) -> FloatMatrix:
     """Compute an optimal query adapter and update the database with it.
@@ -121,6 +162,9 @@ def update_query_adapter(
         The strength of the query adapter, expressed as a nonnegative number. Should be large enough
         to correct incorrectly ranked results, but small enough to not affect correctly ranked
         results.
+    max_workers
+        The maximum number of worker threads to use to optimize the evals in parallel. If None,
+        the default of `concurrent.futures.ThreadPoolExecutor` is used.
     config
         The RAGLite config to use to construct and store the query adapter.
 
@@ -140,7 +184,8 @@ def update_query_adapter(
     """
     config = config or RAGLiteConfig()
     config_no_query_adapter = replace(config, vector_search_query_adapter=False)
-    with Session(engine := create_database_engine(config)) as session:
+    # Create the engine with the config used by the worker threads, so that they share it.
+    with Session(engine := create_database_engine(config_no_query_adapter)) as session:
         # Get random evals from the database.
         chunk_embedding = session.exec(select(ChunkEmbedding).limit(1)).first()
         if chunk_embedding is None:
@@ -150,41 +195,32 @@ def update_query_adapter(
         if len(evals) == 0:
             error_message = "First run `insert_evals()` to generate evals."
             raise ValueError(error_message)
+        # Compute the query embeddings and their optimal target vectors in parallel.
+        with ThreadPoolExecutor(max_workers=max_workers) as executor:
+            query_targets = [
+                query_target
+                for query_target in tqdm(
+                    executor.map(
+                        partial(
+                            _compute_query_target,
+                            optimize_top_k=optimize_top_k,
+                            optimize_gap=optimize_gap,
+                            config=config_no_query_adapter,
+                        ),
+                        evals,
+                    ),
+                    total=len(evals),
+                    desc="Optimizing evals",
+                    unit="eval",
+                    dynamic_ncols=True,
+                    leave=False,
+                )
+                if query_target is not None
+            ]
         # Construct the query and target matrices.
-        Q = np.zeros((0, len(chunk_embedding.embedding)))
-        T = np.zeros_like(Q)
-        for eval_ in tqdm(
-            evals, desc="Optimizing evals", unit="eval", dynamic_ncols=True, leave=False
-        ):
-            # Embed the question.
-            q = embed_strings([eval_.question], config=config)[0]
-            # Retrieve chunks that would be used to answer the question.
-            chunk_ids, _ = vector_search(
-                q, num_results=optimize_top_k, config=config_no_query_adapter
-            )
-            retrieved_chunks = session.exec(select(Chunk).where(col(Chunk.id).in_(chunk_ids))).all()
-            retrieved_chunks = sorted(retrieved_chunks, key=lambda chunk: chunk_ids.index(chunk.id))
-            # Skip this eval if it doesn't contain both relevant and irrelevant chunks.
-            is_relevant = np.array([chunk.id in eval_.chunk_ids for chunk in retrieved_chunks])
-            if not np.any(is_relevant) or not np.any(~is_relevant):
-                continue
-            # Extract the positive and negative chunk embeddings.
-            P = np.vstack(
-                [
-                    chunk.embedding_matrix[[np.argmax(chunk.embedding_matrix @ q)]]
-                    for chunk in np.array(retrieved_chunks)[is_relevant]
-                ]
-            )
-            N = np.vstack(
-                [
-                    chunk.embedding_matrix[[np.argmax(chunk.embedding_matrix @ q)]]
-                    for chunk in np.array(retrieved_chunks)[~is_relevant]
-                ]
-            )
-            # Compute the optimal target vector t for this query embedding q.
-            t = _optimize_query_target(q, P, N, α=optimize_gap)
-            Q = np.vstack([Q, q[np.newaxis, :]])
-            T = np.vstack([T, t[np.newaxis, :]])
+        Q = np.array([q for q, _ in query_targets], dtype=np.float64)
+        Q = Q.reshape(-1, len(chunk_embedding.embedding))
+        T = np.array([t for _, t in query_targets], dtype=np.float64).reshape(Q.shape)
         # Normalise the rows of Q and T.
         Q /= np.linalg.norm(Q, axis=1, keepdims=True)
         if config.vector_search_distance_metric == "cosine":
