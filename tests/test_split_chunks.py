@@ -50,3 +50,28 @@ def test_long_chunklet(chunklets: list[str]) -> None:
     chunklet_embeddings = np.ones((len(chunklets), 768)).astype(np.float16)
     with pytest.raises(ValueError, match=r"Chunklet larger than chunk max_size detected."):
         _ = split_chunks(chunklets, chunklet_embeddings, max_size=1440)
+@pytest.mark.parametrize(
+    ("chunklets", "embeddings", "max_size", "expected_chunks"),
+    [
+        pytest.param(["ab", "cd"], [[1, 0], [-1, 0]], 2, ["ab", "cd"], id="opposite"),
+        pytest.param(["ab", "cd"], [[1, 0], [-1, 1e-6]], 2, ["ab", "cd"], id="near_opposite"),
+        pytest.param(
+            ["a", "bb", "cc", "ddd"],
+            [[0, 1], [1, 0], [-1, 0], [0, 1]],
+            3,
+            ["abb", "cc", "ddd"],
+            id="zero_mean_of_nonoutlying_chunklets",
+        ),
+    ],
+)
+def test_zero_mean_embeddings(
+    chunklets: list[str],
+    embeddings: list[list[float]],
+    max_size: int,
+    expected_chunks: list[str],
+) -> None:
+    """Test chunking when there is no discourse vector to remove."""
+    chunklet_embeddings = np.asarray(embeddings, dtype=np.float32)
+    with np.errstate(invalid="raise", divide="raise"):
+        chunks, _ = split_chunks(chunklets, chunklet_embeddings, max_size=max_size)
+    assert chunks == expected_chunks

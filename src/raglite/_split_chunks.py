@@ -58,11 +58,15 @@ def split_chunks(  # noqa: C901, PLR0915
     nonoutlying_chunklets = (q15 <= chunklet_size) & (chunklet_size <= q85)
     if np.any(nonoutlying_chunklets):
         discourse = np.mean(X[nonoutlying_chunklets, :], axis=0)
-        discourse = discourse / np.linalg.norm(discourse)
+        discourse_norm = np.linalg.norm(discourse)
+        # Embeddings that (nearly) cancel out have no meaningful discourse vector to remove.
+        if discourse_norm > np.sqrt(np.finfo(X.dtype).eps):
+            discourse = discourse / discourse_norm
         X_modulo = X - np.outer(X @ discourse, discourse)  # noqa: N806
         if not np.any(np.linalg.norm(X_modulo, axis=1) <= np.finfo(X.dtype).eps):
             X = X_modulo  # noqa: N806
             X = X / np.linalg.norm(X, axis=1, keepdims=True)  # noqa: N806
+
     # For each partition point in the list of chunklets, compute the similarity of chunklet before
     # and after the partition point.
     partition_similarity = np.sum(X[:-1] * X[1:], axis=1)
