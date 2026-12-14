@@ -62,10 +62,10 @@ def split_chunks(  # noqa: C901, PLR0915
         # Embeddings that (nearly) cancel out have no meaningful discourse vector to remove.
         if discourse_norm > np.sqrt(np.finfo(X.dtype).eps):
             discourse = discourse / discourse_norm
-        X_modulo = X - np.outer(X @ discourse, discourse)  # noqa: N806
-        if not np.any(np.linalg.norm(X_modulo, axis=1) <= np.finfo(X.dtype).eps):
-            X = X_modulo  # noqa: N806
-            X = X / np.linalg.norm(X, axis=1, keepdims=True)  # noqa: N806
+            X_modulo = X - np.outer(X @ discourse, discourse)  # noqa: N806
+            if not np.any(np.linalg.norm(X_modulo, axis=1) <= np.finfo(X.dtype).eps):
+                X = X_modulo  # noqa: N806
+                X = X / np.linalg.norm(X, axis=1, keepdims=True)  # noqa: N806
 
     # For each partition point in the list of chunklets, compute the similarity of chunklet before
     # and after the partition point.

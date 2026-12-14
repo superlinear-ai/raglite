@@ -50,6 +50,8 @@ def test_long_chunklet(chunklets: list[str]) -> None:
     chunklet_embeddings = np.ones((len(chunklets), 768)).astype(np.float16)
     with pytest.raises(ValueError, match=r"Chunklet larger than chunk max_size detected."):
         _ = split_chunks(chunklets, chunklet_embeddings, max_size=1440)
+
+
 @pytest.mark.parametrize(
     ("chunklets", "embeddings", "max_size", "expected_chunks"),
     [
