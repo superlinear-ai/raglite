@@ -192,12 +192,26 @@ def insert_evals(
             session.execute(text("CHECKPOINT;"))
 
 
+def _answer_eval(eval_: Eval, *, config: RAGLiteConfig) -> tuple[str, list[str]]:
+    """Answer an eval with RAG and return the answer and the retrieved contexts."""
+    chunk_spans = retrieve_context(query=eval_.question, config=config)
+    messages = [add_context(user_prompt=eval_.question, context=chunk_spans, config=config)]
+    answer = "".join(rag(messages, config=config))
+    return answer, [str(chunk_span) for chunk_span in chunk_spans]
+
+
 def answer_evals(
     num_evals: int = 100,
     *,
+    max_workers: int | None = None,
     config: RAGLiteConfig | None = None,
 ) -> "pd.DataFrame":
-    """Read evals from the database and answer them with RAG."""
+    """Read evals from the database and answer them with RAG.
+
+    Evals are answered in parallel with up to `max_workers` threads (if None, the default of
+    `concurrent.futures.ThreadPoolExecutor` is used). Evals are answered sequentially when the LLM
+    is a local llama-cpp-python model, because it cannot generate multiple answers concurrently.
+    """
     try:
         import pandas as pd
     except ModuleNotFoundError as import_error:
@@ -207,21 +221,24 @@ def answer_evals(
     # Read evals from the database.
     with Session(create_database_engine(config := config or RAGLiteConfig())) as session:
         evals = session.exec(select(Eval).limit(num_evals)).all()
-    # Answer evals with RAG.
-    answers: list[str] = []
-    contexts: list[list[str]] = []
-    for eval_ in tqdm(evals, desc="Answering evals", unit="eval", dynamic_ncols=True):
-        chunk_spans = retrieve_context(query=eval_.question, config=config)
-        messages = [add_context(user_prompt=eval_.question, context=chunk_spans, config=config)]
-        response = rag(messages, config=config)
-        answer = "".join(response)
-        answers.append(answer)
-        contexts.append([str(chunk_span) for chunk_span in chunk_spans])
+    # Answer evals with RAG, preserving the order of the evals.
+    if config.llm.startswith("llama-cpp-python"):
+        max_workers = 1
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        answers_and_contexts = list(
+            tqdm(
+                executor.map(partial(_answer_eval, config=config), evals),
+                total=len(evals),
+                desc="Answering evals",
+                unit="eval",
+                dynamic_ncols=True,
+            )
+        )
     # Collect the answered evals.
     answered_evals: dict[str, list[str] | list[list[str]]] = {
         "question": [eval_.question for eval_ in evals],
-        "answer": answers,
-        "contexts": contexts,
+        "answer": [answer for answer, _ in answers_and_contexts],
+        "contexts": [contexts for _, contexts in answers_and_contexts],
         "ground_truth": [eval_.ground_truth for eval_ in evals],
         "ground_truth_contexts": [eval_.contexts for eval_ in evals],
     }

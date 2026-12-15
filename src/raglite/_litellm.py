@@ -66,6 +66,7 @@ class LlamaCppPythonLLM(CustomLLM):
     # Create locks to prevent concurrent access to llama-cpp-python models.
     streaming_lock: ClassVar[asyncio.Lock] = asyncio.Lock()
     completion_lock: ClassVar[Lock] = Lock()
+    load_lock: ClassVar[Lock] = Lock()
 
     # The set of supported OpenAI parameters is the intersection of [1] and [2]. Not included:
     # max_completion_tokens, stream_options, n, user, logprobs, top_logprobs, extra_headers.
@@ -96,8 +97,15 @@ class LlamaCppPythonLLM(CustomLLM):
     ]
 
     @staticmethod
-    @cache
     def llm(model: str, **kwargs: Any) -> Llama:
+        # Serialise loading because llama.cpp can't safely load models from multiple threads at
+        # once, and so that concurrent first calls load a model only once.
+        with LlamaCppPythonLLM.load_lock:
+            return LlamaCppPythonLLM._load_llm(model, **kwargs)
+
+    @staticmethod
+    @cache
+    def _load_llm(model: str, **kwargs: Any) -> Llama:
         # Drop the llama-cpp-python prefix from the model.
         repo_id_filename = model.replace("llama-cpp-python/", "")
         # Convert the LiteLLM model string to repo_id, filename, and n_ctx.
