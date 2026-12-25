@@ -316,8 +316,10 @@ def retrieve_chunk_spans(
     chunks: list[Chunk] = (
         retrieve_chunks(chunk_ids, config=config)  # type: ignore[arg-type,assignment]
         if all(isinstance(chunk_id, ChunkId) for chunk_id in chunk_ids)
-        else chunk_ids
+        else chunk_ids.copy()
     )
+    if not chunks:
+        return []
     # Assign a reciprocal ranking score to each chunk based on its position in the original list.
     chunk_id_to_score = {chunk.id: 1 / (i + 1) for i, chunk in enumerate(chunks)}
     # Extend the chunks with their neighbouring chunks.

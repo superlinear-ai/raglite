@@ -4,6 +4,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
+from sqlmodel import Session, SQLModel, create_engine
 
 from raglite import (
     Document,
@@ -61,6 +62,41 @@ def test_search(raglite_test_config: RAGLiteConfig, search_method: BasicSearchMe
     chunk_spans = retrieve_chunk_spans(chunks, neighbors=(-1, 1), config=raglite_test_config)
     assert all(isinstance(chunk_span, ChunkSpan) for chunk_span in chunk_spans)
     assert all(isinstance(chunk_span.document, Document) for chunk_span in chunk_spans)
+
+
+@pytest.fixture
+def chunk_span_config(monkeypatch: pytest.MonkeyPatch) -> RAGLiteConfig:
+    """Seed a small document without downloading models or database extensions."""
+    config = RAGLiteConfig(
+        db_url="duckdb:///:memory:", llm="unused", embedder="unused", reranker=None
+    )
+    engine = create_engine(config.db_url)
+    monkeypatch.setattr("raglite._search.create_database_engine", lambda _: engine)
+    tables = SQLModel.metadata.tables
+    SQLModel.metadata.create_all(engine, tables=[tables["document"], tables["chunk"]])
+    document = Document.from_text("ABC")
+    chunks = [Chunk.from_body(document, i, body) for i, body in enumerate(["A", "B", "C"])]
+    with Session(engine) as session:
+        chunks[0].id = "first"
+        session.add(document)
+        session.add_all(chunks)
+        session.commit()
+
+    return config
+
+
+def test_missing_chunk_span_ids(chunk_span_config: RAGLiteConfig) -> None:
+    """Missing hits have no neighbors even if the database contains other chunks."""
+    assert retrieve_chunk_spans(["missing"], config=chunk_span_config) == []
+
+
+def test_chunk_span_neighbors(chunk_span_config: RAGLiteConfig) -> None:
+    """Repeated expansion should preserve the caller's ranking."""
+    hits = retrieve_chunks(["first"], config=chunk_span_config)
+    for _ in range(2):
+        spans = retrieve_chunk_spans(hits, config=chunk_span_config)
+        assert [chunk.body for chunk in spans[0].chunks] == ["A", "B"]
+        assert [chunk.body for chunk in hits] == ["A"]
 
 
 def test_search_no_results(
