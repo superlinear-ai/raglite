@@ -63,7 +63,7 @@ def vector_search(
     # chunk embeddings to the query embedding with a single query.
     with Session(create_database_engine(config)) as session:
         corrected_oversample = oversample * config.chunk_max_size / RAGLiteConfig.chunk_max_size
-        num_hits = round(corrected_oversample) * max(num_results, 10)
+        num_hits = max(1, round(corrected_oversample)) * max(num_results, 10)
 
         dist = ChunkEmbedding.embedding.distance(  # type: ignore[attr-defined]
             query_embedding, metric=config.vector_search_distance_metric

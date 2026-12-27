@@ -3,7 +3,9 @@
 from typing import Any
 from uuid import uuid4
 
+import numpy as np
 import pytest
+from sqlmodel import Session, text
 
 from raglite import (
     Document,
@@ -16,7 +18,7 @@ from raglite import (
     retrieve_chunks,
     vector_search,
 )
-from raglite._database import Chunk, ChunkSpan
+from raglite._database import Chunk, ChunkEmbedding, ChunkSpan, create_database_engine
 from raglite._search import _self_query
 from raglite._typing import BasicSearchMethod, MetadataFilter
 
@@ -61,6 +63,41 @@ def test_search(raglite_test_config: RAGLiteConfig, search_method: BasicSearchMe
     chunk_spans = retrieve_chunk_spans(chunks, neighbors=(-1, 1), config=raglite_test_config)
     assert all(isinstance(chunk_span, ChunkSpan) for chunk_span in chunk_spans)
     assert all(isinstance(chunk_span.document, Document) for chunk_span in chunk_spans)
+
+
+@pytest.mark.parametrize(("chunk_max_size", "oversample"), [(256, 4), (1024, 1)])
+def test_vector_search_small_chunks(
+    monkeypatch: pytest.MonkeyPatch, chunk_max_size: int, oversample: int
+) -> None:
+    """A short chunk size must still leave room for at least one vector per result."""
+    monkeypatch.setattr("raglite._database.get_embedding_dim", lambda _: 2)
+    config = RAGLiteConfig(
+        db_url="duckdb:///:memory:",
+        llm="test",
+        embedder="test",
+        chunk_max_size=chunk_max_size,
+        reranker=None,
+        vector_search_query_adapter=False,
+    )
+    document = Document(id="doc", filename="test.md")
+    chunk = Chunk.from_body(document, 0, "A short passage.", topic="Physics")
+    query = np.array([1.0, 0.0], dtype=np.float32)
+    chunk.embeddings = [ChunkEmbedding(chunk_id=chunk.id, embedding=query)]
+    document.chunks = [chunk]
+    with Session(create_database_engine(config), expire_on_commit=False) as session:
+        session.add(document)
+        session.commit()
+        search_width = session.execute(
+            text("SELECT current_setting('hnsw_ef_search')")
+        ).scalar_one()
+
+    for metadata_filter in (None, {"topic": "Physics"}):
+        chunk_ids, scores = vector_search(
+            query, oversample=oversample, metadata_filter=metadata_filter, config=config
+        )
+        assert chunk_ids == [chunk.id]
+        assert scores == pytest.approx([1.0])
+    assert search_width > 0
 
 
 def test_search_no_results(
