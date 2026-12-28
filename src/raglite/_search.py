@@ -262,14 +262,26 @@ def hybrid_search(  # noqa: PLR0913
     metadata_filter: MetadataFilter | None = None,
     config: RAGLiteConfig | None = None,
 ) -> tuple[list[ChunkId], list[float]]:
-    """Search chunks by combining ANN vector search with BM25 keyword search."""
-    # Run both searches.
-    vs_chunk_ids, _ = vector_search(
-        query, num_results=oversample * num_results, metadata_filter=metadata_filter, config=config
-    )
-    ks_chunk_ids, _ = keyword_search(
-        query, num_results=oversample * num_results, metadata_filter=metadata_filter, config=config
-    )
+    """Search chunks by combining ANN vector search with BM25 keyword search.
+
+    A weight of zero disables the corresponding search.
+    """
+    vs_chunk_ids: list[ChunkId] = []
+    ks_chunk_ids: list[ChunkId] = []
+    if vector_search_weight:
+        vs_chunk_ids, _ = vector_search(
+            query,
+            num_results=oversample * num_results,
+            metadata_filter=metadata_filter,
+            config=config,
+        )
+    if keyword_search_weight:
+        ks_chunk_ids, _ = keyword_search(
+            query,
+            num_results=oversample * num_results,
+            metadata_filter=metadata_filter,
+            config=config,
+        )
     # Combine the results with Reciprocal Rank Fusion (RRF).
     chunk_ids, hybrid_score = reciprocal_rank_fusion(
         [vs_chunk_ids, ks_chunk_ids], weights=[vector_search_weight, keyword_search_weight]
