@@ -1,6 +1,7 @@
 """Test RAGLite's search functionality."""
 
 from typing import Any
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -61,6 +62,39 @@ def test_search(raglite_test_config: RAGLiteConfig, search_method: BasicSearchMe
     chunk_spans = retrieve_chunk_spans(chunks, neighbors=(-1, 1), config=raglite_test_config)
     assert all(isinstance(chunk_span, ChunkSpan) for chunk_span in chunk_spans)
     assert all(isinstance(chunk_span.document, Document) for chunk_span in chunk_spans)
+
+
+@pytest.mark.parametrize(
+    ("vector_weight", "keyword_weight", "expected"),
+    [
+        (1.0, 0.0, ["vector"]),
+        (0.0, 1.0, ["keyword"]),
+        (0.0, 0.0, []),
+        (0.75, 0.25, ["vector", "keyword"]),
+    ],
+)
+def test_hybrid_search_skips_zero_weight_searches(
+    monkeypatch: pytest.MonkeyPatch,
+    vector_weight: float,
+    keyword_weight: float,
+    expected: list[str],
+) -> None:
+    """A disabled search should neither run nor fill spare result slots."""
+    vector = Mock(return_value=(["vector"], [0.9]))
+    keyword = Mock(return_value=(["keyword"], [0.8]))
+    monkeypatch.setattr("raglite._search.vector_search", vector)
+    monkeypatch.setattr("raglite._search.keyword_search", keyword)
+
+    chunk_ids, scores = hybrid_search(
+        "query", vector_search_weight=vector_weight, keyword_search_weight=keyword_weight
+    )
+
+    assert chunk_ids == expected
+    assert scores == pytest.approx(
+        [weight / 60 for weight in (vector_weight, keyword_weight) if weight]
+    )
+    assert vector.call_count == int(bool(vector_weight))
+    assert keyword.call_count == int(bool(keyword_weight))
 
 
 def test_search_no_results(
