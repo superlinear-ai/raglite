@@ -63,6 +63,27 @@ def test_search(raglite_test_config: RAGLiteConfig, search_method: BasicSearchMe
     assert all(isinstance(chunk_span.document, Document) for chunk_span in chunk_spans)
 
 
+def test_retrieve_chunks_preserves_first_request_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Keep first occurrences, ignoring stale IDs without scanning for each rank."""
+    from unittest.mock import MagicMock
+
+    document = Document(id="doc", filename="test.md")
+    first, second = (Chunk.from_body(document, index, str(index)) for index in range(2))
+    session = MagicMock()
+    session.return_value.__enter__.return_value.exec.return_value.all.return_value = [
+        first,
+        second,
+    ]
+    monkeypatch.setattr("raglite._search.Session", session)
+    monkeypatch.setattr("raglite._search.create_database_engine", lambda _: None)
+    requested = [second.id, "missing", first.id, second.id]
+    config = RAGLiteConfig(llm="test", embedder="test", reranker=None)
+    assert retrieve_chunks(requested, config=config) == [second, first]
+    assert requested == [second.id, "missing", first.id, second.id]
+
+
 def test_search_no_results(
     raglite_test_config: RAGLiteConfig, search_method: BasicSearchMethod
 ) -> None:
