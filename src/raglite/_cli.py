@@ -1,7 +1,6 @@
 """RAGLite CLI."""
 
 import json
-import os
 from typing import ClassVar
 
 import typer
@@ -36,23 +35,6 @@ def main(
 ) -> None:
     """RAGLite CLI."""
     ctx.obj = {"db_url": db_url, "llm": llm, "embedder": embedder}
-
-
-@cli.command()
-def chainlit(ctx: typer.Context) -> None:
-    """Serve a Chainlit frontend."""
-    # Set the environment variables for the Chainlit frontend.
-    os.environ["RAGLITE_DB_URL"] = ctx.obj["db_url"]
-    os.environ["RAGLITE_LLM"] = ctx.obj["llm"]
-    os.environ["RAGLITE_EMBEDDER"] = ctx.obj["embedder"]
-    # Import Chainlit here as it's an optional dependency.
-    try:
-        from chainlit.cli import run_chainlit
-    except ModuleNotFoundError as error:
-        error_message = "To serve a Chainlit frontend, please install the `chainlit` extra."
-        raise ModuleNotFoundError(error_message) from error
-    # Serve the frontend.
-    run_chainlit(__file__.replace("_cli.py", "_chainlit.py"))
 
 
 @mcp_cli.command("install")
