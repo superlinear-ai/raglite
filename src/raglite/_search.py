@@ -284,17 +284,20 @@ def retrieve_chunks(
     """Retrieve chunks by their ids."""
     if not chunk_ids:
         return []
+    # SQL IN returns unique rows in database order. Keep the first requested
+    # position for each ID without scanning the input again for every row.
+    requested_ids = list(dict.fromkeys(chunk_ids))
     with Session(create_database_engine(config := config or RAGLiteConfig())) as session:
         chunks = list(
             session.exec(
                 select(Chunk)
-                .where(col(Chunk.id).in_(chunk_ids))
+                .where(col(Chunk.id).in_(requested_ids))
                 # Eagerly load chunk.document.
                 .options(joinedload(Chunk.document))  # type: ignore[arg-type]
             ).all()
         )
-    chunks = sorted(chunks, key=lambda chunk: chunk_ids.index(chunk.id))
-    return chunks
+    chunks_by_id = {chunk.id: chunk for chunk in chunks}
+    return [chunks_by_id[chunk_id] for chunk_id in requested_ids if chunk_id in chunks_by_id]
 
 
 def retrieve_chunk_spans(
