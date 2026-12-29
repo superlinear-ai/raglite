@@ -32,7 +32,6 @@ RAGLite is a Python toolkit for Retrieval-Augmented Generation (RAG) with DuckDB
 ##### Extensible
 
 - 🔌 A built-in [Model Context Protocol](https://modelcontextprotocol.io) (MCP) server that any MCP client like [Claude desktop](https://claude.ai/download) can connect with
-- 💬 Optional customizable ChatGPT-like frontend for [web](https://docs.chainlit.io/deploy/copilot), [Slack](https://docs.chainlit.io/deploy/slack), and [Teams](https://docs.chainlit.io/deploy/teams) with [Chainlit](https://github.com/Chainlit/chainlit)
 - ✍️ Optional conversion of any input document to Markdown with [Pandoc](https://github.com/jgm/pandoc)
 - 🔎 Optional high-quality document processing with [Mistral OCR](https://docs.mistral.ai/capabilities/document/) for PDFs, images, DOCX, and PPTX with automatic image descriptions
 - ✅ Optional evaluation of retrieval and generation performance with [Ragas](https://github.com/explodinggradients/ragas)
@@ -56,12 +55,6 @@ Install RAGLite with:
 
 ```sh
 pip install raglite
-```
-
-To add support for a customizable ChatGPT-like frontend, use the `chainlit` extra:
-
-```sh
-pip install raglite[chainlit]
 ```
 
 To add support for filetypes other than PDF, use the `pandoc` extra:
@@ -92,7 +85,6 @@ pip install raglite[ragas]
 4. [Computing and using an optimal query adapter](#4-computing-and-using-an-optimal-query-adapter)
 5. [Evaluation of retrieval and generation](#5-evaluation-of-retrieval-and-generation)
 6. [Running a Model Context Protocol (MCP) server](#6-running-a-model-context-protocol-mcp-server)
-7. [Serving a customizable ChatGPT-like frontend](#7-serving-a-customizable-chatgpt-like-frontend)
 
 ### 1. Configuring RAGLite
 
@@ -406,34 +398,6 @@ Now, when you start Claude desktop you should see a 🔨 icon at the bottom righ
 When relevant, Claude will suggest to use the `search_knowledge_base` tool that the MCP server provides. You can also explicitly ask Claude to search the knowledge base if you want to be certain that it does.
 
 <div align="center"><video src="https://github.com/user-attachments/assets/3a597a17-874e-475f-a6dd-cd3ccf360fb9" /></div>
-
-### 7. Serving a customizable ChatGPT-like frontend
-
-If you installed the `chainlit` extra, you can serve a customizable ChatGPT-like frontend with:
-
-```sh
-raglite chainlit
-```
-
-The application is also deployable to [web](https://docs.chainlit.io/deploy/copilot), [Slack](https://docs.chainlit.io/deploy/slack), and [Teams](https://docs.chainlit.io/deploy/teams).
-
-You can specify the database URL, LLM, and embedder directly in the Chainlit frontend, or with the CLI as follows:
-
-```sh
-raglite \
-    --db-url duckdb:///raglite.db \
-    --llm llama-cpp-python/unsloth/Qwen3-4B-GGUF/*Q4_K_M.gguf@8192 \
-    --embedder llama-cpp-python/lm-kit/bge-m3-gguf/*F16.gguf@512 \
-    chainlit
-```
-
-To use an API-based LLM, make sure to include your credentials in a `.env` file or supply them inline:
-
-```sh
-OPENAI_API_KEY=sk-... raglite --llm gpt-4o-mini --embedder text-embedding-3-large chainlit
-```
-
-<div align="center"><video src="https://github.com/user-attachments/assets/a303ed4a-54cd-45ea-a2b5-86e086053aed" /></div>
 
 ## Contributing
 
