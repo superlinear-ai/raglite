@@ -37,7 +37,7 @@ def markdown_sentence_boundaries(doc: str) -> FloatVector:
                 start_line, end_line = token.map  # type: ignore[misc]
                 heading_start = line_start_char[start_line]
                 heading_end = line_start_char[end_line]
-                headings.append((heading_start, heading_end + 1))
+                headings.append((heading_start, heading_end))
         return headings
 
     # Get the start and end character indexes of the headings in the document.
