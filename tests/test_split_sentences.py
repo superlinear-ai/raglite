@@ -2,10 +2,19 @@
 
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from raglite._markdown import document_to_markdown
-from raglite._split_sentences import split_sentences
+from raglite._split_sentences import markdown_sentence_boundaries, split_sentences
+
+
+@pytest.mark.parametrize("heading", ["# Title\n", "## Title\r\n", "Title\n=====\n"])
+def test_heading_ends_before_immediate_paragraph(heading: str) -> None:
+    """Keep the first character of the next paragraph out of the heading."""
+    boundaries = markdown_sentence_boundaries(heading + "Body text.")
+    assert boundaries[len(heading) - 1] == 1
+    assert np.isnan(boundaries[len(heading)])
 
 
 def test_split_sentences() -> None:
